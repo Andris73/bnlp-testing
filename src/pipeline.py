@@ -75,6 +75,7 @@ class Pipeline:
         self.merged_quotes = []
         self.full_book_result = None
         self.chapter_results: dict = {}
+        self._processor: Optional[BookNLPProcessor] = None
 
     def run(self) -> bool:
         """Run the complete pipeline.
@@ -171,15 +172,21 @@ class Pipeline:
         self.chapters = chapters
         self.progress.complete_step("extract_chapters", {"chapters": len(chapters)})
 
+    def _get_processor(self) -> BookNLPProcessor:
+        """Return the shared BookNLPProcessor, creating it once if needed."""
+        if self._processor is None:
+            self._processor = BookNLPProcessor(
+                self.workspace_dir,
+                model=self.config.get("booknlp.model"),
+                pipeline=self.config.get("booknlp.pipeline"),
+            )
+        return self._processor
+
     def _process_full_book(self):
         """Process full book with BookNLP."""
         self.progress.start_step("booknlp_full")
 
-        processor = BookNLPProcessor(
-            self.workspace_dir,
-            model=self.config.get("booknlp.model"),
-            pipeline=self.config.get("booknlp.pipeline"),
-        )
+        processor = self._get_processor()
 
         text_file = self.workspace_dir / "converted.txt"
         result = processor.process_full_book(text_file, self.book_id)
@@ -193,11 +200,7 @@ class Pipeline:
         """Process each chapter with BookNLP."""
         self.progress.start_step("booknlp_chapters")
 
-        processor = BookNLPProcessor(
-            self.workspace_dir,
-            model=self.config.get("booknlp.model"),
-            pipeline=self.config.get("booknlp.pipeline"),
-        )
+        processor = self._get_processor()
 
         chapter_count = len(self.chapters)
 
@@ -249,7 +252,7 @@ class Pipeline:
         """Merge full book and chapter results."""
         self.progress.start_step("merge_quotes")
 
-        processor = BookNLPProcessor(self.workspace_dir)
+        processor = BookNLPProcessor(self.workspace_dir, load_model=False)
         merger = QuoteMerger(self.workspace_dir)
         extractor = ChapterExtractor(self.workspace_dir)
 
@@ -308,7 +311,7 @@ class Pipeline:
         """Perform LLM speaker attribution."""
         self.progress.start_step("llm_attribution")
 
-        processor = BookNLPProcessor(self.workspace_dir)
+        processor = BookNLPProcessor(self.workspace_dir, load_model=False)
         full_result = processor.process_full_book(
             self.workspace_dir / "converted.txt", self.book_id, force=False
         )

@@ -2,11 +2,34 @@
 
 import json
 import logging
+from contextlib import contextmanager
 from pathlib import Path
 from typing import List, Dict, Optional, Any
 from dataclasses import dataclass
 
 logger = logging.getLogger(__name__)
+
+
+@contextmanager
+def _relaxed_state_dict_loading():
+    """Temporarily allow mismatched keys in torch state dicts.
+
+    Newer transformers (>=4.31) removed position_ids from BertEmbeddings,
+    but BookNLP's saved weights still contain that key. This patches
+    load_state_dict to use strict=False for the duration of the block.
+    """
+    import torch
+
+    original = torch.nn.Module.load_state_dict
+
+    def _patched(self, state_dict, strict=True, **kwargs):
+        return original(self, state_dict, strict=False, **kwargs)
+
+    torch.nn.Module.load_state_dict = _patched
+    try:
+        yield
+    finally:
+        torch.nn.Module.load_state_dict = original
 
 
 @dataclass
@@ -29,6 +52,7 @@ class BookNLPProcessor:
         workspace_dir: Path,
         model: str = "big",
         pipeline: str = "entity,quote,supersense,event,coref",
+        load_model: bool = True,
     ):
         """Initialize the BookNLP processor.
 
@@ -36,6 +60,8 @@ class BookNLPProcessor:
             workspace_dir: Directory to store BookNLP outputs
             model: Model size ("big" or "small")
             pipeline: Pipeline components to run
+            load_model: Whether to load the BookNLP model. Set False when
+                        only reading existing results from disk.
         """
         self.workspace_dir = workspace_dir
         self.model = model
@@ -45,7 +71,8 @@ class BookNLPProcessor:
         self.full_book_dir.mkdir(parents=True, exist_ok=True)
 
         self._booknlp = None
-        self._load_booknlp()
+        if load_model:
+            self._load_booknlp()
 
     def _load_booknlp(self):
         """Load BookNLP library."""
@@ -53,7 +80,8 @@ class BookNLPProcessor:
             from booknlp.booknlp import BookNLP
 
             model_params = {"pipeline": self.pipeline, "model": self.model}
-            self._booknlp = BookNLP("en", model_params)
+            with _relaxed_state_dict_loading():
+                self._booknlp = BookNLP("en", model_params)
             logger.info(
                 f"Loaded BookNLP with model={self.model}, pipeline={self.pipeline}"
             )
@@ -80,10 +108,16 @@ class BookNLPProcessor:
             logger.info(f"Using existing BookNLP results for full book")
             return self._load_result(output_dir, book_id, chapter_number=None)
 
+        if self._booknlp is None:
+            raise RuntimeError(
+                "BookNLP model not loaded. Initialize with load_model=True to process new files."
+            )
+
         logger.info(f"Processing full book with BookNLP...")
 
         try:
-            self._booknlp.process(str(text_file), str(output_dir), book_id)
+            with _relaxed_state_dict_loading():
+                self._booknlp.process(str(text_file), str(output_dir), book_id)
             logger.info(f"BookNLP processing complete for full book")
         except Exception as e:
             logger.error(f"BookNLP processing failed: {e}")
@@ -115,10 +149,16 @@ class BookNLPProcessor:
                 chapter_dir, book_id, chapter_number=chapter_number
             )
 
+        if self._booknlp is None:
+            raise RuntimeError(
+                "BookNLP model not loaded. Initialize with load_model=True to process new files."
+            )
+
         logger.info(f"Processing chapter {chapter_number} with BookNLP...")
 
         try:
-            self._booknlp.process(str(chapter_text), str(chapter_dir), book_id)
+            with _relaxed_state_dict_loading():
+                self._booknlp.process(str(chapter_text), str(chapter_dir), book_id)
             logger.info(f"BookNLP processing complete for chapter {chapter_number}")
         except Exception as e:
             logger.error(f"BookNLP processing failed for chapter {chapter_number}: {e}")
