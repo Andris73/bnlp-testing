@@ -185,6 +185,7 @@ class OutputFormatter:
         Returns:
             Human-readable name (e.g., "Elizabeth Bennet")
         """
+        speaker_id = str(speaker_id)
         if speaker_id in ["NARRATOR-0", "UNKNOWN-0", "ERROR-0"]:
             return speaker_id.replace("-0", "")
 

@@ -87,9 +87,13 @@ class Pipeline:
         try:
             if not self._should_process_step("convert_epub"):
                 self._convert_epub()
+            elif not self.full_text:
+                self._restore_full_text()
 
             if not self._should_process_step("extract_chapters"):
                 self._extract_chapters()
+            elif not self.chapters:
+                self._restore_chapters()
 
             if not self._should_process_step("booknlp_full"):
                 self._process_full_book()
@@ -113,6 +117,19 @@ class Pipeline:
             logger.error(f"Pipeline failed: {e}")
             self.progress.fail_step(self.progress.current_step or "unknown", str(e))
             return False
+
+    def _restore_full_text(self):
+        """Load full text from disk when convert_epub was already completed."""
+        text_file = self.workspace_dir / "converted.txt"
+        if text_file.exists():
+            self.full_text = text_file.read_text(encoding="utf-8")
+            logger.debug("Restored full_text from converted.txt")
+
+    def _restore_chapters(self):
+        """Load chapters from disk when extract_chapters was already completed."""
+        extractor = ChapterExtractor(self.workspace_dir)
+        self.chapters = extractor.load_existing_chapters()
+        logger.debug(f"Restored {len(self.chapters)} chapters from disk")
 
     def _should_process_step(self, step_name: str) -> bool:
         """Check if a step should be processed.

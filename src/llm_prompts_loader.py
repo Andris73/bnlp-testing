@@ -84,6 +84,9 @@ class PromptLoader:
     def _format_prompt(self, template: str, **kwargs) -> str:
         """Format a prompt template with values.
 
+        {{ and }} in templates are treated as escaped literal braces (Python
+        convention) and are converted to { } in the final output.
+
         Args:
             template: Prompt template string
             **kwargs: Values to fill
@@ -97,12 +100,16 @@ class PromptLoader:
             placeholder = "{" + key + "}"
             prompt = prompt.replace(placeholder, str(value))
 
-        remaining_placeholders = [p.split("}")[0] for p in prompt.split("{")[1:]]
+        # Strip escaped braces before checking for unfilled placeholders
+        # so {{ }} JSON examples in the template don't false-positive
+        check_prompt = prompt.replace("{{", "").replace("}}", "")
+        remaining = [p.split("}")[0] for p in check_prompt.split("{")[1:]]
 
-        if remaining_placeholders:
-            raise ValueError(f"Unfilled placeholders: {remaining_placeholders}")
+        if remaining:
+            raise ValueError(f"Unfilled placeholders: {remaining}")
 
-        return prompt
+        # Convert {{ }} to literal { } for the final prompt sent to the LLM
+        return prompt.replace("{{", "{").replace("}}", "}")
 
     def reload(self):
         """Reload prompts from disk (useful after editing prompt files)."""

@@ -4,6 +4,9 @@ examples/
 config/
 workspaces/
 
+# LLM debug logs (large, workspace-specific)
+llm_debug.jsonl
+
 # Python virtual environment
 .venv/
 venv/

@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Any
 from dataclasses import dataclass, asdict
 from datetime import datetime
+from threading import Lock
 
 from .llm_prompts_loader import PromptLoader
 from .quote_merger import MergedQuote
@@ -82,8 +83,10 @@ class LLMAttributor:
 
         self.results_file = workspace_dir / "llm_results.json"
         self.manual_review_file = workspace_dir / "manual_review.json"
+        self.debug_log_file = workspace_dir / "llm_debug.jsonl"
 
         self.results: List[AttributionResult] = []
+        self._debug_lock = Lock()
 
     def attribute_all(
         self,
@@ -240,7 +243,15 @@ class LLMAttributor:
             quote_type=quote_type,
         )
 
-        return self._call_llm(prompt)
+        result = self._call_llm(prompt)
+        self._write_debug_entry(
+            quote_id=quote.quote_id,
+            pass_num=1,
+            prompt=prompt,
+            raw_response=result.get("_raw", ""),
+            parsed=result,
+        )
+        return result
 
     def _second_pass(
         self,
@@ -279,7 +290,15 @@ class LLMAttributor:
             disagreement_reason=disagreement_reason,
         )
 
-        return self._call_llm(prompt)
+        result = self._call_llm(prompt)
+        self._write_debug_entry(
+            quote_id=quote.quote_id,
+            pass_num=2,
+            prompt=prompt,
+            raw_response=result.get("_raw", ""),
+            parsed=result,
+        )
+        return result
 
     def _call_llm(self, prompt: str) -> Dict[str, Any]:
         """Call the LLM with a prompt.
@@ -306,7 +325,9 @@ class LLMAttributor:
             result = response.json()
             content = result.get("response", "")
 
-            return self._parse_response(content)
+            parsed = self._parse_response(content)
+            parsed["_raw"] = content
+            return parsed
 
         except requests.exceptions.RequestException as e:
             logger.error(f"LLM request failed: {e}")
@@ -314,7 +335,37 @@ class LLMAttributor:
                 "speaker_id": "ERROR-0",
                 "reasoning": f"LLM request failed: {e}",
                 "confidence": 0.0,
+                "_raw": "",
             }
+
+    def _write_debug_entry(
+        self,
+        quote_id: str,
+        pass_num: int,
+        prompt: str,
+        raw_response: str,
+        parsed: Dict[str, Any],
+    ):
+        """Append a debug entry to the JSONL log.
+
+        Args:
+            quote_id: Quote being attributed
+            pass_num: 1 or 2
+            prompt: Full prompt sent to the LLM
+            raw_response: Raw text response from the LLM
+            parsed: Parsed result dict
+        """
+        entry = {
+            "timestamp": datetime.now().isoformat(),
+            "quote_id": quote_id,
+            "pass": pass_num,
+            "prompt": prompt,
+            "raw_response": raw_response,
+            "parsed": {k: v for k, v in parsed.items() if k != "_raw"},
+        }
+        with self._debug_lock:
+            with open(self.debug_log_file, "a", encoding="utf-8") as f:
+                f.write(json.dumps(entry) + "\n")
 
     def _parse_response(self, content: str) -> Dict[str, Any]:
         """Parse LLM JSON response.
@@ -328,8 +379,8 @@ class LLMAttributor:
         try:
             data = json.loads(content)
             return {
-                "speaker_id": data.get("speaker_id", "UNKNOWN-0"),
-                "reasoning": data.get("reasoning", ""),
+                "speaker_id": str(data.get("speaker_id", "UNKNOWN-0")),
+                "reasoning": str(data.get("reasoning", "")),
                 "confidence": float(data.get("confidence", 0.5)),
             }
         except json.JSONDecodeError:
@@ -342,9 +393,10 @@ class LLMAttributor:
             )
 
             return {
-                "speaker_id": speaker_match,
+                "speaker_id": str(speaker_match),
                 "reasoning": content[:500],
                 "confidence": 0.5,
+                "parse_error": True,
             }
 
     def _format_character_list(self, characters: Dict[str, Any]) -> str:
