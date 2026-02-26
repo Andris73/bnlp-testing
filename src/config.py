@@ -52,6 +52,7 @@ class Config:
             "booknlp": {
                 "model": "big",
                 "pipeline": "entity,quote,supersense,event,coref",
+                "max_text_length": 9500000,
             },
             "output": {"default_format": "json"},
             "workspace": {"default_dir": "workspaces"},

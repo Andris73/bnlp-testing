@@ -134,6 +134,69 @@ class QuoteMerger:
         logger.info(f"Merged {len(merged_quotes)} quotes")
         return merged_quotes
 
+    def merge_from_chapters(
+        self,
+        chapter_quotes: Dict[int, List[Dict]],
+        chapter_chars: Dict[int, Dict],
+        text: str,
+        chapter_boundaries: Dict[int, tuple],
+        force: bool = False,
+    ) -> List[MergedQuote]:
+        """Merge quotes using only chapter-level results (no full-book processing).
+
+        Used when the text is too large for full-book BookNLP processing.
+
+        Args:
+            chapter_quotes: Quotes organized by chapter number
+            chapter_chars: Character info organized by chapter
+            text: Full book text
+            chapter_boundaries: {chapter_num: (start_token, end_token)}
+            force: Force remerging even if output exists
+
+        Returns:
+            List of MergedQuote objects
+        """
+        if self.merged_file.exists() and not force:
+            logger.info("Loading existing merged quotes")
+            return self._load_merged()
+
+        merged_quotes = []
+
+        for chapter_num in sorted(chapter_quotes.keys()):
+            offset = chapter_boundaries.get(chapter_num, (0, 0))[0]
+
+            for cq in chapter_quotes[chapter_num]:
+                quote_type = self._classify_quote_type(cq)
+
+                merged = MergedQuote(
+                    quote_id=f"q_{len(merged_quotes)}",
+                    text=cq.get("quote_text", ""),
+                    start_token=int(cq.get("start_token", 0)) + offset,
+                    end_token=int(cq.get("end_token", 0)) + offset,
+                    chapter=chapter_num,
+                    full_book_speaker=None,
+                    full_book_confidence=0.0,
+                    full_book_mention=None,
+                    chapter_speaker=cq.get("speaker_id"),
+                    chapter_confidence=float(cq.get("confidence", 0.0)),
+                    chapter_mention=cq.get("mention"),
+                    speaker_agreement=False,
+                    quote_type=quote_type,
+                    context_paragraphs=None,
+                    context_chapter=None,
+                )
+                merged_quotes.append(merged)
+
+        merged_quotes.sort(key=lambda x: x.start_token)
+
+        for i, q in enumerate(merged_quotes):
+            q.quote_id = f"q_{i:04d}"
+
+        self._save_merged(merged_quotes)
+
+        logger.info(f"Merged {len(merged_quotes)} quotes (chapter-only mode)")
+        return merged_quotes
+
     def _find_chapter_for_token(
         self, token: int, boundaries: Dict[int, tuple]
     ) -> Optional[int]:

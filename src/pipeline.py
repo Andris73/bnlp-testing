@@ -3,7 +3,7 @@
 import logging
 import shutil
 from pathlib import Path
-from typing import Optional, List
+from typing import Dict, Optional, List
 from datetime import datetime
 
 from .config import get_config
@@ -183,8 +183,24 @@ class Pipeline:
         return self._processor
 
     def _process_full_book(self):
-        """Process full book with BookNLP."""
+        """Process full book with BookNLP. Skips if text exceeds max_text_length."""
         self.progress.start_step("booknlp_full")
+
+        max_length = self.config.get("booknlp.max_text_length", 9500000)
+        text_length = len(self.full_text) if self.full_text else 0
+
+        if text_length > max_length:
+            logger.warning(
+                f"Text length ({text_length:,} chars) exceeds max_text_length "
+                f"({max_length:,}). Skipping full-book BookNLP — will use "
+                f"chapter-level results only."
+            )
+            self.full_book_result = None
+            self.progress.complete_step(
+                "booknlp_full",
+                {"skipped": True, "reason": "text_too_large", "text_length": text_length},
+            )
+            return
 
         processor = self._get_processor()
 
@@ -257,14 +273,14 @@ class Pipeline:
         extractor = ChapterExtractor(self.workspace_dir)
 
         # Use in-memory results from earlier steps; fall back to disk cache on resume
-        if self.full_book_result is not None and self.chapter_results:
-            full_result = self.full_book_result
-            chapter_results = self.chapter_results
-        else:
-            logger.info("Loading BookNLP results from cache (resume scenario)")
-            full_result, chapter_results = self._load_results_from_cache(processor)
+        full_result = self.full_book_result
+        chapter_results = self.chapter_results
 
-        full_quotes = processor.get_quotes_with_speakers(full_result)
+        if not chapter_results:
+            logger.info("Loading BookNLP results from cache (resume scenario)")
+            cached_full, chapter_results = self._load_results_from_cache(processor)
+            if full_result is None:
+                full_result = cached_full
 
         chapter_quotes = {}
         chapter_chars = {}
@@ -290,14 +306,25 @@ class Pipeline:
                 sum(chapter_boundaries[c][1] for c in chapter_boundaries) + token_count,
             )
 
-        self.merged_quotes = merger.merge(
-            full_quotes,
-            chapter_quotes,
-            full_result.characters,
-            chapter_chars,
-            self.full_text,
-            chapter_boundaries,
-        )
+        # When full-book was skipped (text too large), merge from chapters only
+        if full_result is None:
+            logger.info("No full-book result — merging from chapter-level quotes only")
+            self.merged_quotes = merger.merge_from_chapters(
+                chapter_quotes,
+                chapter_chars,
+                self.full_text,
+                chapter_boundaries,
+            )
+        else:
+            full_quotes = processor.get_quotes_with_speakers(full_result)
+            self.merged_quotes = merger.merge(
+                full_quotes,
+                chapter_quotes,
+                full_result.characters,
+                chapter_chars,
+                self.full_text,
+                chapter_boundaries,
+            )
 
         merger.add_context(
             self.merged_quotes,
@@ -307,16 +334,62 @@ class Pipeline:
 
         self.progress.complete_step("merge_quotes", {"quotes": len(self.merged_quotes)})
 
+    def _aggregate_characters_from_chapters(
+        self, processor: BookNLPProcessor
+    ) -> Dict[str, Dict]:
+        """Build a combined character list from all chapter-level results.
+
+        Args:
+            processor: BookNLPProcessor for loading results
+
+        Returns:
+            Merged character dictionary
+        """
+        characters: Dict[str, Dict] = {}
+        for chapter in self.chapters:
+            chapter_dir = (
+                self.workspace_dir / "chapters" / f"chapter_{chapter.number:03d}"
+            )
+            book_id = f"chapter_{chapter.number:03d}"
+            result = processor._load_result(
+                chapter_dir, book_id, chapter_number=chapter.number
+            )
+            for char_id, info in processor.get_character_list(result).items():
+                if char_id not in characters:
+                    characters[char_id] = info
+                else:
+                    characters[char_id]["count"] = (
+                        characters[char_id].get("count", 0) + info.get("count", 0)
+                    )
+                    existing_names = set(characters[char_id].get("names", []))
+                    for name in info.get("names", []):
+                        if name not in existing_names:
+                            characters[char_id]["names"].append(name)
+        return characters
+
     def _llm_attribute(self):
         """Perform LLM speaker attribution."""
         self.progress.start_step("llm_attribution")
 
         processor = BookNLPProcessor(self.workspace_dir, load_model=False)
-        full_result = processor.process_full_book(
-            self.workspace_dir / "converted.txt", self.book_id, force=False
-        )
 
-        characters = processor.get_character_list(full_result)
+        # Use full-book characters when available, otherwise aggregate from chapters
+        if self.full_book_result is not None:
+            characters = processor.get_character_list(self.full_book_result)
+        else:
+            full_outputs_exist = processor._outputs_exist(
+                processor.full_book_dir, self.book_id
+            )
+            if full_outputs_exist:
+                full_result = processor.process_full_book(
+                    self.workspace_dir / "converted.txt", self.book_id, force=False
+                )
+                characters = processor.get_character_list(full_result)
+            else:
+                logger.info(
+                    "No full-book result — aggregating characters from chapters"
+                )
+                characters = self._aggregate_characters_from_chapters(processor)
 
         chapter_extractor = ChapterExtractor(self.workspace_dir)
         chapter_texts = {}
