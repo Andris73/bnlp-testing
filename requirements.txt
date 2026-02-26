@@ -1,0 +1,9 @@
+booknlp @ git+https://github.com/Nathanlauga/booknlp.git@hotfix/handle-windows-path
+spacy
+pyyaml
+requests
+ebooklib
+tqdm
+rich
+setuptools>=69.0.0,<82
+transformers<5.0.0

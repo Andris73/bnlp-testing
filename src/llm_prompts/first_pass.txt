@@ -1,0 +1,33 @@
+## First Pass Speaker Attribution
+
+You are analyzing a quotation from a novel to determine who is speaking.
+
+### Character List (BookNLP Detected Characters)
+{character_list}
+
+### Quote to Analyze
+> {quote_text}
+
+### Context (Surrounding Paragraphs)
+{context}
+
+### BookNLP Analysis
+- BookNLP's attribution: {booknlp_speaker}
+- BookNLP's confidence: {booknlp_confidence}
+- Quote type: {quote_type}
+
+### Your Task
+Analyze the quote and context above. Determine who is speaking. Consider:
+1. Who was speaking before this quote?
+2. Who is being addressed?
+3. Does the speech match the character's personality/language?
+4. Are there any anaphoric references (pronouns, etc.)?
+
+Output ONLY a JSON object with:
+{{
+  "speaker_id": "CHARACTER_ID",
+  "reasoning": "Your reasoning in 2-3 sentences",
+  "confidence": 0.0-1.0
+}}
+
+Use the exact character IDs from the Character List. If uncertain, explain in reasoning.

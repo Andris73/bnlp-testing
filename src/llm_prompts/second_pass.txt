@@ -1,0 +1,39 @@
+## Second Pass - Extended Context Speaker Attribution
+
+There is a disagreement between the initial analysis and BookNLP's attribution. Please analyze with EXTENDED context.
+
+### Character List (BookNLP Detected Characters)
+{character_list}
+
+### Quote to Analyze
+> {quote_text}
+
+### Extended Context (Full Chapter)
+{extended_context}
+
+### Previous Analysis
+- Your first analysis: {first_speaker}
+- BookNLP's attribution: {booknlp_speaker}
+- BookNLP's confidence: {booknlp_confidence}
+- Quote type: {quote_type}
+- Reason for disagreement: {disagreement_reason}
+
+### Your Task
+Analyze the quote with full chapter context. This is a second pass because:
+- The quote type is {quote_type} (typically harder to attribute)
+- There's disagreement between analyses
+
+Consider:
+1. The full chapter context and narrative flow
+2. Character interactions and relationships
+3. Speaking patterns throughout the chapter
+4. Who is most likely to say this given the situation
+
+Output ONLY a JSON object with:
+{{
+  "speaker_id": "CHARACTER_ID",
+  "reasoning": "Your detailed reasoning in 3-4 sentences",
+  "confidence": 0.0-1.0
+}}
+
+If still uncertain, set confidence below 0.7 and explain why.
